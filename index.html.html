@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FarmGuard VR — Remote Field Robot</title>
+  <script src="https://aframe.io/releases/1.6.0/aframe.min.js"></script>
+  <style>
+    :root { --green:#1f6b43; --lime:#b8e986; --ink:#18352a; --glass:rgba(255,255,255,.93); }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:Inter,system-ui,Segoe UI,sans-serif; color:var(--ink); background:#dcebd5; }
+    #hud { position:fixed; z-index:10; inset:14px 14px auto 14px; display:flex; justify-content:space-between; gap:12px; pointer-events:none; }
+    .panel { background:var(--glass); border:1px solid rgba(25,75,47,.15); border-radius:16px; padding:12px 15px; box-shadow:0 8px 28px #173d2920; pointer-events:auto; backdrop-filter:blur(10px); }
+    .brand { min-width:210px; }
+    .brand strong { display:block; font-size:17px; letter-spacing:.2px; }
+    .brand small { color:#557263; }
+    .status { display:flex; gap:14px; align-items:center; flex-wrap:wrap; font-size:13px; }
+    .dot { display:inline-block; width:8px;height:8px;border-radius:50%;background:#27a65b;margin-right:6px; }
+    #controls { position:fixed; z-index:11; left:14px; bottom:14px; width:min(360px,calc(100vw - 28px)); }
+    #controls h2 { margin:0 0 8px; font-size:15px; }
+    .buttons { display:grid; grid-template-columns:repeat(3,1fr); gap:7px; }
+    button { border:0; border-radius:10px; padding:11px 8px; background:#e8f3e8; color:#17442c; font-weight:700; cursor:pointer; }
+    button:hover { filter:brightness(.96); transform:translateY(-1px); }
+    button.primary { background:var(--green); color:white; }
+    button.action { background:#d9ecb9; }
+    button:active { transform:translateY(1px); }
+    #readout { margin-top:9px; font-size:12px; color:#456452; line-height:1.45; }
+    #help { position:fixed; z-index:10; right:14px; bottom:14px; max-width:260px; font-size:12px; line-height:1.5; }
+    #toast { position:fixed; z-index:20; top:88px; left:50%; transform:translateX(-50%); background:#153d2a; color:white; padding:10px 16px; border-radius:999px; opacity:0; transition:opacity .2s; pointer-events:none; font-size:13px; }
+    #toast.show { opacity:1; }
+    a-scene { height:100vh; width:100vw; }
+    @media(max-width:650px) { #hud{flex-direction:column;align-items:flex-start}.status{gap:8px}.brand{min-width:0}#help{display:none} }
+  </style>
+</head>
+<body>
+  <div id="hud">
+    <div class="panel brand"><strong>🌱 FarmGuard VR</strong><small>Remote field robot • safety-first farming</small></div>
+    <div class="panel status">
+      <span><i class="dot"></i><b id="connection">Robot connected (simulation)</b></span>
+      <span>🔋 Battery <b id="battery">96%</b></span>
+      <span>💧 Water <b id="water">100%</b></span>
+      <span>🌾 Seeds <b id="seeds">24</b></span>
+    </div>
+  </div>
+
+  <div id="controls" class="panel">
+    <h2>Robot control station</h2>
+    <div class="buttons">
+      <button onclick="moveRobot('forward')">⬆ Forward</button>
+      <button onclick="moveRobot('stop')" class="primary">■ Stop</button>
+      <button onclick="moveRobot('back')">⬇ Back</button>
+      <button onclick="moveRobot('left')">↶ Left</button>
+      <button onclick="moveRobot('right')">↷ Right</button>
+      <button onclick="moveRobot('home')">⌂ Home</button>
+      <button class="action" onclick="plantSeed()">🌱 Plant seed</button>
+      <button class="action" onclick="irrigate()">💧 Irrigate</button>
+      <button onclick="toggleCamera()">📷 Camera view</button>
+    </div>
+    <div id="readout">Ready. Use the buttons or keyboard (W/A/S/D). Enter VR for an immersive view.</div>
+  </div>
+
+  <div id="help" class="panel">
+    <b>How it works</b><br>
+    A farmer operates the field robot remotely. Drive along crop rows, plant seeds, and irrigate without walking on wet or uneven ground.<br><br>
+    <b>VR:</b> Select “Enter VR” in the scene. Use a gaze/controller to look around.
+  </div>
+  <div id="toast"></div>
+
+  <a-scene background="color: #b9e2f0" renderer="antialias: true" shadow="type: pcfsoft">
+    <a-assets>
+      <a-mixin id="leaf" material="color:#398b42;roughness:0.9"></a-mixin>
+    </a-assets>
+    <!-- sky and distant landscape -->
+    <a-sky color="#b9e2f0"></a-sky>
+    <a-plane rotation="-90 0 0" width="100" height="100" color="#7eaa54" position="0 -0.04 0"></a-plane>
+    <a-plane rotation="-90 0 0" width="30" height="30" color="#765332" position="0 0.005 -5"></a-plane>
+    <a-cylinder position="-12 2 -18" radius="5" height="4" color="#7da66c"></a-cylinder>
+    <a-cylinder position="13 2 -20" radius="7" height="4" color="#6e9a60"></a-cylinder>
+    <!-- field rows -->
+    <a-entity id="cropRows"></a-entity>
+    <a-entity id="planted"></a-entity>
+    <!-- irrigation water tank / shed -->
+    <a-box position="-8 1 -10" width="3" height="2" depth="2" color="#d9e4df"></a-box>
+    <a-triangle position="-8 2.25 -10" rotation="0 0 0" vertex-a="0 1 0" vertex-b="-2 0 0" vertex-c="2 0 0" color="#b65b3a"></a-triangle>
+    <a-cylinder position="-6.1 .65 -10" radius=".48" height="1.3" color="#4b9bc1"></a-cylinder>
+    <a-text value="WATER" position="-8 2.8 -10" align="center" color="#214a3a" width="5"></a-text>
+
+    <!-- robot: chassis, wheels, camera mast, seed/irrigation tool -->
+    <a-entity id="robot" position="0 0.28 2" rotation="0 0 0">
+      <a-box position="0 .42 0" width="1.45" height=".48" depth="1.9" color="#e6a52e" shadow></a-box>
+      <a-box position="0 .72 -.48" width=".75" height=".25" depth=".65" color="#344b4a"></a-box>
+      <a-sphere position="0 .92 -.5" radius=".16" color="#202d32"></a-sphere>
+      <a-cylinder position="0 .93 -.5" radius=".07" height=".12" rotation="90 0 0" color="#9ed8e8"></a-cylinder>
+      <a-box position="0 .13 .0" width="1.7" height=".18" depth="2.05" color="#333b3a"></a-box>
+      <a-cylinder position="-.82 .25 -.58" radius=".27" height=".18" rotation="0 0 90" color="#202629"></a-cylinder>
+      <a-cylinder position=".82 .25 -.58" radius=".27" height=".18" rotation="0 0 90" color="#202629"></a-cylinder>
+      <a-cylinder position="-.82 .25 .58" radius=".27" height=".18" rotation="0 0 90" color="#202629"></a-cylinder>
+      <a-cylinder position=".82 .25 .58" radius=".27" height=".18" rotation="0 0 90" color="#202629"></a-cylinder>
+      <a-box position="0 .25 1.05" width=".28" height=".24" depth=".3" color="#4b9bc1"></a-box>
+      <a-text value="FIELD BOT" position="0 1.15 .1" align="center" color="#18352a" width="3"></a-text>
+    </a-entity>
+
+    <!-- farmer home base -->
+    <a-box position="8 1 -8" width="4" height="2" depth="3" color="#e6dfc9"></a-box>
+    <a-cone position="8 2.45 -8" radius-bottom="2.6" radius-top="0" height="1" color="#a9573e"></a-cone>
+    <a-text value="FARMER HOME" position="8 3.2 -8" align="center" color="#214a3a" width="6"></a-text>
+
+    <a-entity camera position="0 1.7 7" look-controls wasd-controls="enabled: true">
+      <a-cursor color="#1f6b43" fuse="false" raycaster="objects: .clickable"></a-cursor>
+    </a-entity>
+    <a-light type="ambient" color="#fff" intensity=".75"></a-light>
+    <a-light type="directional" position="-4 9 5" intensity="1.1" cast-shadow="true"></a-light>
+  </a-scene>
+
+<script>
+  const robot = document.querySelector('#robot');
+  const rows = document.querySelector('#cropRows');
+  const planted = document.querySelector('#planted');
+  let battery = 96, water = 100, seeds = 24, cameraMode = false;
+  let moving = false, moveTimer = null;
+  const home = {x:0,z:2};
+  // Crop rows: repeated small plants on either side of the robot lanes.
+  for (let row=0; row<5; row++) {
+    const z = -1 - row*2.2;
+    for (let i=0; i<9; i++) {
+      const x = -10 + i*2.5;
+      const plant = document.createElement('a-entity');
+      plant.setAttribute('position', `${x} 0 ${z}`);
+      plant.innerHTML = `<a-cylinder position="0 .22 0" radius=".07" height=".44" color="#4d8b3d"></a-cylinder>
+        <a-sphere position="-.16 .38 0" radius=".18" scale="1 .45 .7" color="#4d9b45"></a-sphere>
+        <a-sphere position=".16 .38 0" radius=".18" scale="1 .45 .7" color="#39863e"></a-sphere>`;
+      rows.appendChild(plant);
+    }
+  }
+  function say(message) {
+    document.querySelector('#readout').textContent = message;
+    const t = document.querySelector('#toast'); t.textContent = message; t.classList.add('show');
+    setTimeout(()=>t.classList.remove('show'),1800);
+  }
+  function updateHUD() {
+    document.querySelector('#battery').textContent = battery + '%';
+    document.querySelector('#water').textContent = water + '%';
+    document.querySelector('#seeds').textContent = seeds;
+  }
+  function moveRobot(direction) {
+    const p = robot.object3D.position;
+    const step = .8;
+    if (direction === 'stop') { moving=false; clearInterval(moveTimer); say('Robot stopped.'); return; }
+    if (direction === 'home') { p.set(home.x,.28,home.z); say('Robot returned to its start position.'); return; }
+    const delta = {forward:[0,-step],back:[0,step],left:[-step,0],right:[step,0]}[direction];
+    if (!delta) return;
+    p.x = Math.max(-13,Math.min(13,p.x+delta[0]));
+    p.z = Math.max(-13,Math.min(7,p.z+delta[1]));
+    robot.setAttribute('rotation', `0 ${direction==='left'? -90:direction==='right'?90:0} 0`);
+    battery = Math.max(0,battery-1); updateHUD();
+    say(`Robot moved ${direction}. Position: field ${Math.round(p.x)}, row ${Math.round(-p.z)}.`);
+  }
+  function plantSeed() {
+    if (seeds<=0) return say('Seed store empty. Refill required.');
+    const p=robot.object3D.position;
+    const seed=document.createElement('a-entity');
+    seed.setAttribute('position',`${p.x} 0.05 ${p.z-1.2}`);
+    seed.innerHTML='<a-cylinder position="0 .12 0" radius=".045" height=".24" color="#8b5a2b"></a-cylinder><a-sphere position="0 .28 0" radius=".12" color="#70b64b"></a-sphere>';
+    planted.appendChild(seed); seeds--; battery=Math.max(0,battery-1); updateHUD();
+    say('Seed planted successfully at the robot location.');
+  }
+  function irrigate() {
+    if (water<10) return say('Water tank low. Refill before irrigating.');
+    const p=robot.object3D.position;
+    const spray=document.createElement('a-entity');
+    spray.setAttribute('position',`${p.x} .8 ${p.z-1.2}`);
+    spray.innerHTML='<a-sphere radius=".55" scale="1 .18 1" material="color:#79d9ff;opacity:.55;transparent:true"></a-sphere>';
+    planted.appendChild(spray); setTimeout(()=>spray.remove(),1200);
+    water-=10; battery=Math.max(0,battery-1); updateHUD();
+    say('Irrigation cycle started — water delivered to nearby plants.');
+  }
+  function toggleCamera() {
+    cameraMode=!cameraMode;
+    document.querySelector('a-scene').setAttribute('background','color',cameraMode?'#253c42':'#b9e2f0');
+    say(cameraMode?'Camera night/low-light view enabled (demo).':'Normal camera view restored.');
+  }
+  document.addEventListener('keydown', e => {
+    const key=e.key.toLowerCase();
+    if(key==='w'||key==='arrowup') moveRobot('forward');
+    if(key==='s'||key==='arrowdown') moveRobot('back');
+    if(key==='a'||key==='arrowleft') moveRobot('left');
+    if(key==='d'||key==='arrowright') moveRobot('right');
+    if(key===' ') moveRobot('stop');
+    if(key==='p') plantSeed();
+    if(key==='i') irrigate();
+  });
+  updateHUD();
+</script>
+</body>
+</html>
